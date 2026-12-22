@@ -33,6 +33,7 @@ import {
   CONFIG_SLOT_NODE,
   CONFIG_OWNED_WRITE,
   CONFIG_PROMOTED,
+  CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_HELD_FRAME,
   CONFIG_LAGS,
@@ -807,14 +808,23 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
     }
 
-    // Silent recovery to an unchanged value: re-run dependents still holding the
-    // propagated error (#2949).
-    if (!valueChanged && !el._x?._error) {
-      if (outgoingError) settleErroredDependents(el, outgoingError);
+    // Silent recovery: re-run dependents still holding the propagated error
+    // (#2949), and retire pending copies this pass no longer carries (F-1, F-9).
+    // A lane reveals its own pending and a REDERIVE node's status is its own
+    // question; a first load has no screen to settle.
+    if (!el._x?._error) {
+      if (!valueChanged && outgoingError) settleErroredDependents(el, outgoingError);
       // Self-registration is the #3181 sweep's below.
-      if (outgoingPendingSources)
+      if (
+        outgoingPendingSources &&
+        (!valueChanged ||
+          (lane === null &&
+            !(el._config & CONFIG_REDERIVE) &&
+            !(el._statusFlags & STATUS_UNINITIALIZED)))
+      )
         for (const source of outgoingPendingSources)
-          if (source !== el) settlePendingSource(el, source);
+          if (source !== el && (!valueChanged || !el._x?._pendingSources?.has(source)))
+            settlePendingSource(el, source);
     }
 
     // A synchronous settle supersedes the old landing callback, so this pass
